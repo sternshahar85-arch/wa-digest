@@ -348,6 +348,7 @@ func run() error {
 	go scheduler(ctx, ms, cli)
 	go maintenance(ctx, ms, nm)
 	go testTrigger(ctx, ms, cli)
+	go membersTrigger(ctx, cli, nm)
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
