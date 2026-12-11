@@ -110,6 +110,13 @@ Research is dated 11.12.26 (sources at the end).
    - First commit: `.gitignore` covering `data/`, `*.db`, the session files, logs and any token. Chats or session keys must never reach GitHub.
    - Link Shahar's phone and store text messages.
    - **Check:** the phone keeps its notifications, a test contact sees no blue ticks, sending to self works (note whether a notification appears), how much history comes, and Hebrew.
+   - **Results (11.12.26, Shahar's phone):**
+     - Linked OK. Single 27 MB exe, CGO-free (modernc SQLite registered as "sqlite3"), so the CGO risk is closed.
+     - History sync: about 11,300 text messages in 347 chats, back to March 2024. Hebrew OK. Live messages arrive within seconds.
+     - The send to his own "Message yourself" chat arrived. Phone notifications are unaffected.
+     - **Blue ticks: not proven.** Shahar's read receipts are off, so the test can't show them. Re-test on a phone with read receipts on (the friend's at install, or Shahar turns them on for 5 minutes).
+     - **Finding for stage 1:** the same person can appear as two chats, one by LID (`…@lid`) and one by phone number. Merge them with whatsmeow's LID→phone-number map before summarizing.
+     - Normal right after linking: one group message failed to decrypt ("no sender key"). Count these in the fault report.
 1. **Core**
    - Storage, scheduler, summarizer with the `claude -p` adapter, sending to self, MCP.
    - Runs on Shahar's PC for one week. **Shahar is the pilot user.**
