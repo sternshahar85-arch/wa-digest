@@ -81,6 +81,29 @@ Research is dated 11.12.26 (sources at the end).
 - **Unverified:** whether whatsmeow works without CGO (modernc SQLite). Fallback: CGO builds in CI. The friend gets one exe either way.
 - **Unverified:** how Codex behaves on Windows after a token refresh (`auth.json` rotates). This is tested in stage 3.
 
+## Security (cyber) risks and mitigations (added 11.12.26)
+1. **Malicious message → AI (prompt injection).** Anyone who messages you can write "ignore your instructions…". Mitigations:
+   - Codex runs with `--sandbox read-only` and receives the text only, with no tools.
+   - The Claude MCP is read-only, and its tools return messages marked as untrusted data.
+   - Never combine it with send or mail tools in the same automated run.
+2. **Update channel = remote code execution on the friend's PC.**
+   - GitHub account: 2FA required.
+   - Releases are built only by CI from the private repo, and the app checks the SHA-256 against the release manifest.
+   - The token stored at the friend's PC can only read this one repo.
+3. **Third-party code (supply chain).**
+   - Dependencies: whatsmeow (open source, widely used), a SQLite driver, and the Go standard library. Nothing else unless needed.
+   - Versions are pinned in go.sum. Dependabot PRs are read before merging.
+   - Go itself is installed from the official package (winget GoLang.Go / go.dev).
+4. **Local data.**
+   - `messages.db` and the WhatsApp session key sit in the user's profile folder. Anyone with access to that Windows account can read the chats or take over the linked device.
+   - Mitigations: a Windows password, BitLocker where available, 30-day retention, and the folder kept out of OneDrive/Drive sync.
+5. **Settings page.**
+   - It binds to 127.0.0.1 only and is never reachable from the network.
+   - A random token is in the desktop-shortcut URL. No port forwarding, ever.
+6. **WhatsApp session theft = account takeover risk.**
+   - The session files are equivalent to a linked WhatsApp Web.
+   - Same mitigations as 4. The phone's Linked Devices screen shows the device, and you can unlink it at any time.
+
 ## Stages
 0. **Spike, one session**
    - New folder `D:\Work\wa-digest\`, a separate git repo plus the private GitHub repo. The main work repo stays local.
