@@ -157,7 +157,7 @@ Research is dated 11.12.26 (sources at the end).
        - **Claude side:** a user-scope hook `~/.claude/hooks/wa-digest-taint-guard.sh` makes every outward tool ask, once a session has read wa-digest.
        - **Open:**
          - Codex web search is on by default ("cached"); not turned off, by Shahar's choice.
-         - Disk encryption shows as active; which drives it covers is unconfirmed.
+         - (Closed: Shahar turned BitLocker on for C: and D:, 11.12.26.)
        - **Accepted:**
          - The token is in the log, the shortcut and the browser history.
          - Port squatting by malware already on the PC.
