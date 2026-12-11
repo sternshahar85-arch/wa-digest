@@ -315,21 +315,29 @@ func run() error {
 	})
 
 	if cli.Store.ID == nil {
-		qrChan, _ := cli.GetQRChannel(ctx)
-		if err := cli.Connect(); err != nil {
-			return err
-		}
+		// keep offering fresh QR codes until the phone links (a QR round lasts ~2 minutes)
 		qrPath, _ := filepath.Abs(filepath.Join(dataDir, "qr.png"))
-		for item := range qrChan {
-			switch item.Event {
-			case "code":
-				_ = qrcode.WriteFile(item.Code, qrcode.Medium, 512, qrPath)
-				logf("QR ready (refreshes every ~20s): %s", qrPath)
-			case "success":
-				_ = os.Remove(qrPath)
-				logf("LINKED successfully")
-			default:
-				logf("QR event: %s", item.Event)
+		for linked := false; !linked; {
+			qrChan, _ := cli.GetQRChannel(ctx)
+			if err := cli.Connect(); err != nil {
+				return err
+			}
+			for item := range qrChan {
+				switch item.Event {
+				case "code":
+					_ = qrcode.WriteFile(item.Code, qrcode.Medium, 512, qrPath)
+					logf("QR ready (refreshes every ~20s): %s", qrPath)
+				case "success":
+					_ = os.Remove(qrPath)
+					logf("LINKED successfully")
+					linked = true
+				default:
+					logf("QR event: %s — starting a new QR round", item.Event)
+				}
+			}
+			if !linked {
+				cli.Disconnect()
+				time.Sleep(2 * time.Second)
 			}
 		}
 	} else if err := cli.Connect(); err != nil {
