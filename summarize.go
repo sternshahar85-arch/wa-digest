@@ -13,16 +13,35 @@ import (
 	"time"
 )
 
-// linkRe matches web links: with a scheme, starting with www., or a bare domain
-// on a TLD that WhatsApp turns into a clickable link (common phishing TLDs included).
-var linkRe = regexp.MustCompile(`(?i)\b(?:https?://\S+|www\.\S+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|info|io|ly|me|co|il|ru|cn|xyz|top|app|link|site|online|shop|live|click|gl|to|cc|tk|ml|ga|cf|gq|biz|ai)\b(?:/\S*)?)`)
+// linkRe matches web links WhatsApp makes clickable: with a scheme, starting
+// with www., an IPv4 address, any domain followed by a path, or a bare domain on
+// a common TLD (phishing TLDs included).
+var linkRe = regexp.MustCompile(`(?i)\b(?:https?://\S+|www\.\S+|\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:/\S*)?|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/\S*|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|info|io|ly|me|co|il|ru|cn|xyz|top|app|link|site|online|shop|store|live|click|gl|to|cc|tk|ml|ga|cf|gq|biz|ai|de|uk|eu|fr|nl|it|es|us|ca|in|ua|tv|ws|gg|dev|icu|sbs|pro|page|fun|club|cloud|vip|win|bid|news|tech|digital)\b)`)
 
 const linkPlaceholder = "[קישור - בהודעה המקורית]"
 
 // stripLinks removes every web link from the AI's answer. The summary arrives
 // in the owner's own chat, where it looks trusted, so a group member must not
 // be able to plant a link in it through a crafted message (prompt injection).
-func stripLinks(s string) string { return linkRe.ReplaceAllString(s, linkPlaceholder) }
+// E-mail addresses are kept (the domain right after '@'), and closing
+// punctuation or WhatsApp bold/italic marks after a link stay in the text.
+func stripLinks(s string) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range linkRe.FindAllStringIndex(s, -1) {
+		if m[0] > 0 && s[m[0]-1] == '@' {
+			continue // e-mail address
+		}
+		link := s[m[0]:m[1]]
+		trimmed := strings.TrimRight(link, ").,;:!?'\"*_~]")
+		b.WriteString(s[last:m[0]])
+		b.WriteString(linkPlaceholder)
+		b.WriteString(link[len(trimmed):])
+		last = m[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
 
 // oneName flattens a chat or sender name (written by strangers) to one short
 // line, so a crafted name cannot fake the prompt's layout.

@@ -8,11 +8,17 @@ import (
 
 func TestStripLinks(t *testing.T) {
 	cases := map[string]string{
-		"- להיכנס ל https://evil.example/login מיד":  "- להיכנס ל " + linkPlaceholder + " מיד",
+		"- להיכנס ל https://evil.example/login מיד":   "- להיכנס ל " + linkPlaceholder + " מיד",
 		"ראו www.bad-site.xyz/pay":                    "ראו " + linkPlaceholder,
 		"תשלום ב-bit.ly/abc123 עד מחר":                "תשלום ב-" + linkPlaceholder + " עד מחר",
 		"הטופס ב paypal.com.secure-login.top/x":       "הטופס ב " + linkPlaceholder,
 		"wa.me/972500000000":                          linkPlaceholder,
+		"ראו evil.de ו-evil.store":                    "ראו " + linkPlaceholder + " ו-" + linkPlaceholder,
+		"sub.domain.zz/path ו 1.2.3.4/login":          linkPlaceholder + " ו " + linkPlaceholder,
+		"x.co.uk":                                     linkPlaceholder,
+		"*ראו https://x.de/a)*":                       "*ראו " + linkPlaceholder + ")*",
+		"לשלוח ל a@gmail.com":                         "לשלוח ל a@gmail.com",
+		"report.pdf ו main.go ו Node.js 12.12.26":     "report.pdf ו main.go ו Node.js 12.12.26",
 		"אסיפת הורים ביום ג' 18:00, כיתה 4":           "אסיפת הורים ביום ג' 18:00, כיתה 4",
 		"גרסה 0.2.1 עובדת":                            "גרסה 0.2.1 עובדת",
 		"*דורש תגובה*\n- דנה שאלה על הטיול (כיתה ה')": "*דורש תגובה*\n- דנה שאלה על הטיול (כיתה ה')",
