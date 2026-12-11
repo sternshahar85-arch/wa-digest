@@ -1,4 +1,4 @@
-# WhatsApp reader + summaries ("wa-digest"): build plan
+﻿# WhatsApp reader + summaries ("wa-digest"): build plan
 
 ## Context
 Shahar wants a WhatsApp reading tool that he can copy and hand to a friend.
@@ -129,7 +129,7 @@ Research is dated 11.12.26 (sources at the end).
 2. **Packaging**
    - Settings page, installer, auto-start, auto-update, CI releases, the Codex adapter.
    - A clean install on a second Windows account or a VM.
-   - **Gate:** GitHub 2FA is confirmed on before the first auto-update release exists.
+   - **Gate:** GitHub 2FA is confirmed on before the first auto-update release exists. **Confirmed by Shahar on 11.12.26.**
 3. **Friend install**
    - Together with Shahar (in person or by Quick Assist): his Codex login, his first test summary, and the Hebrew DOCX guide.
    - Two weeks of watching: Shahar gets a copy of the friend's fault alerts only, never his content.
