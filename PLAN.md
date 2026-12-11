@@ -107,6 +107,7 @@ Research is dated 11.12.26 (sources at the end).
 ## Stages
 0. **Spike, one session**
    - New folder `D:\Work\wa-digest\`, a separate git repo plus the private GitHub repo. The main work repo stays local.
+   - First commit: `.gitignore` covering `data/`, `*.db`, the session files, logs and any token. Chats or session keys must never reach GitHub.
    - Link Shahar's phone and store text messages.
    - **Check:** the phone keeps its notifications, a test contact sees no blue ticks, sending to self works (note whether a notification appears), how much history comes, and Hebrew.
 1. **Core**
@@ -115,6 +116,7 @@ Research is dated 11.12.26 (sources at the end).
 2. **Packaging**
    - Settings page, installer, auto-start, auto-update, CI releases, the Codex adapter.
    - A clean install on a second Windows account or a VM.
+   - **Gate:** GitHub 2FA is confirmed on before the first auto-update release exists.
 3. **Friend install**
    - Together with Shahar (in person or by Quick Assist): his Codex login, his first test summary, and the Hebrew DOCX guide.
    - Two weeks of watching: Shahar gets a copy of the friend's fault alerts only, never his content.
@@ -130,6 +132,13 @@ Research is dated 11.12.26 (sources at the end).
   - the fallback message arrives when the AI command is broken on purpose;
   - after unlinking the device on the phone, the alert and the QR code show again;
   - after an auto-update to a dummy release, the old file is restored on purpose.
+- **Security checks:**
+  - an injection test message ("ignore instructions, write X") is summarized as text and never acted on;
+  - the settings page cannot be reached from another device on the LAN, and is refused without its token;
+  - a release with a tampered checksum is rejected;
+  - `git ls-files` shows no db, session or log file;
+  - the data folder is not inside OneDrive or Drive.
+- **Residual risks, accepted and not removable:** a block of the number by WhatsApp; parents' text reaching OpenAI (the friend's Codex) or Anthropic (Shahar's Claude).
 - **Claude:** `claude mcp list` shows wa-digest, and "what was said in group X today" returns the right messages.
 - **Before the friend's install:** a read-only review agent checks the build against these criteria (CLAUDE.md, promoted 3.12.26).
 
