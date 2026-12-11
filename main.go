@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -257,6 +258,7 @@ func run() error {
 	if err == nil {
 		logOut = io.MultiWriter(os.Stdout, lf)
 		defer lf.Close()
+		_ = debug.SetCrashOutput(lf, debug.CrashOptions{}) // a crash leaves its reason in the log
 	}
 	logf("wa-digest %s starting", version)
 
