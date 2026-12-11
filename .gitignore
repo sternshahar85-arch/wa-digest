@@ -1,0 +1,12 @@
+# Never commit chats, WhatsApp session keys, logs or tokens
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.png
+*.token
+config.local.*
+# build output
+*.exe
+dist/
