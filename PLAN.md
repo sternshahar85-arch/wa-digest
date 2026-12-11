@@ -143,7 +143,7 @@ Research is dated 11.12.26 (sources at the end).
      - **Not done:** the clean install on a second Windows account (Windows Sandbox is not on this PC); the blue-tick check (at the friend's install).
 3. **Friend install**
    - Together with Shahar (in person or by Quick Assist): his Codex login, his first test summary, and the Hebrew DOCX guide.
-   - Two weeks of watching: Shahar gets a copy of the friend's fault alerts only, never his content.
+   - Two weeks of watching. **Changed 11.12.26 (Shahar):** no separate alert-copy channel. The friend sends the settings page's "fault report" text when something breaks, and Shahar helps over Quick Assist.
 4. **Hardening**
    - Every fault seen becomes a self-alert, a line in the guide, and a test.
 
