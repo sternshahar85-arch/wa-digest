@@ -117,6 +117,12 @@ Research is dated 11.12.26 (sources at the end).
      - **Blue ticks: not proven.** Shahar's read receipts are off, so the test can't show them. Re-test on a phone with read receipts on (the friend's at install, or Shahar turns them on for 5 minutes).
      - **Finding for stage 1:** the same person can appear as two chats, one by LID (`…@lid`) and one by phone number. Merge them with whatsmeow's LID→phone-number map before summarizing.
      - Normal right after linking: one group message failed to decrypt ("no sender key"). Count these in the fault report.
+   - **Decisions during stage 1 (11.12.26):**
+     - **Summary format:** 4 sections only: needs reply / dates / decisions / tasks. No per-chat summary.
+     - **Shahar's retention:** unlimited (`retention_days: 0`); about 70 MB a year, with no speed cost. The friend's default stays 30 days (parents' data).
+     - **Setup step for both users:** a settings page (localhost plus a token) with checkboxes for every group and a toggle for private chats. Unchosen groups are not stored, and their old messages are deleted on save.
+     - **Linking:** asks the phone for full history, and keeps offering fresh QR codes until the phone links.
+     - **Autostart:** Task Scheduler at logon, hidden (`conhost --headless`), restart on crash. The other two options weighed were a startup task with a stored password and a WinSW service.
 1. **Core**
    - Storage, scheduler, summarizer with the `claude -p` adapter, sending to self, MCP.
    - Runs on Shahar's PC for one week. **Shahar is the pilot user.**
