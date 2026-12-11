@@ -1,0 +1,121 @@
+# WhatsApp reader + summaries ("wa-digest"): build plan
+
+## Context
+Shahar wants a WhatsApp reading tool that he can copy and hand to a friend.
+- **The friend:** a teacher who is not technical. His PC can stay on 24/7. He has ChatGPT Pro, not Claude.
+  - He wants summaries of his staff group and of each private chat with a parent.
+  - The summaries arrive in his own WhatsApp "Message yourself" chat.
+- **Shahar:** Claude should read his work groups live. He gets the same summaries too.
+- **Requirements:** plug and play, low maintenance, and a clear way for the friend to cope when it breaks, because it will.
+
+Research is dated 11.12.26 (sources at the end).
+- Meta's official API cannot read the chats and groups of an existing personal account.
+- Every tool that can read them works as a "linked device", the way WhatsApp Web does. This is unofficial and carries some risk of the number being blocked. The risk is lowest for read-only, low-volume use, but no tool removes it.
+- ChatGPT Pro has no API access. The Codex command-line tool, signed in with his ChatGPT account, can still summarize from a script using his plan's allowance.
+
+## Decisions (made by Shahar, 11.12.26)
+| Topic | Decision |
+|---|---|
+| Account | Each person's existing personal number |
+| Scope | Text only, no voice notes. All chats by default; groups can be chosen in the settings page |
+| Connection | Our own small Windows program, built on the open-source whatsmeow library. No hosted service |
+| Sending | Read-only, with one exception: summaries go to the owner's own "Message yourself" chat. A missing notification is accepted |
+| AI | Friend: Codex signed in with his ChatGPT Pro. Shahar: `claude -p`. This is one setting line, the AI command |
+| Schedule | 08:00 morning opener (everything since 20:00 the day before). 10, 12, 14, 16, 18: new messages only, skipped when nothing is new. 20:00: summary of the whole day |
+| Updates | Private GitHub repo. The app updates itself every week |
+| Shahar's copy | The same product and the same behaviour, plus a read-only connection that lets Claude read his chats |
+
+## Architecture: one program, `wa-digest.exe` (Go, a single file)
+1. **Connector (whatsmeow)**
+   - Links as a device with a normal-looking name.
+   - Presence is always "unavailable", so the phone keeps getting its notifications.
+   - It **never sends read receipts or typing status**, so parents see no blue ticks from it.
+   - It stores text only, in a local SQLite file `data/messages.db`: chat, chat name, sender name/phone, time, text, and the quoted message.
+   - Messages older than 30 days are deleted automatically (a setting).
+2. **The only send path:** `sendToSelf(text)`. The target is fixed in code to the owner's own number. A unit test checks that no other send call exists in the code.
+3. **Scheduler (inside the app)**
+   - Runs the slots above.
+   - If the PC was off during a slot, it runs **one** catch-up summary when it starts, never every missed slot.
+   - It remembers the last summary it sent.
+4. **Summarizer**
+   - Builds a Hebrew prompt: one section per chat; what each parent asks for and needs an answer to; decisions and dates in the staff group; urgent items first.
+   - Sends the prompt on stdin to the AI command: `codex exec …` or `claude -p …`.
+   - A failed AI call (expired login, weekly limit, no internet) still sends a fallback message to his own chat: "Summary failed — N new messages in M chats. To fix: <exact step>". **The friend is never left with silence.**
+5. **Local settings page** (`http://localhost:<port>`, from a desktop shortcut "סיכום ווטסאפ"), in Hebrew, right to left:
+   - **Status lights:** WhatsApp connected / AI login OK / last and next summary.
+   - **Buttons:** a QR code when linking is needed, "send a test summary now", "copy fault report", "choose chats".
+6. **Claude connection (MCP, read-only)**
+   - `wa-digest.exe mcp` opens `messages.db` read-only.
+   - Tools: `list_chats`, `read_chat(since)`, `search(text)`. The chat filter from the settings applies.
+   - Registered once with `claude mcp add`.
+   - It is live: the connector runs whenever the PC is on, and WhatsApp delivers the messages it missed when it reconnects.
+7. **Always running**
+   - A Task Scheduler entry starts it at logon, hidden, and restarts it on failure. A lock file allows only one copy.
+   - The guide covers power settings: never sleep, Windows auto-login, and power back on after an outage where the BIOS allows it.
+8. **Auto-update**
+   - GitHub Actions builds each release on Windows (CGO / mingw).
+   - The app checks weekly, downloads the update, verifies its checksum, and swaps the file at night. A failed start rolls back to the old file.
+   - Private repo: the friend's settings hold a read-only GitHub token for this one repo.
+   - Dependabot opens a PR when whatsmeow updates. Shahar and Claude merge it, and that creates a release.
+9. **Installer** (`Setup.exe`, Inno Setup, in Hebrew)
+   - Installs the app and the bundled Codex CLI, then opens the settings page: QR scan → `codex login` in the browser → test summary.
+   - The exe is not signed, so the guide shows the SmartScreen "More info → Run anyway" step.
+
+## Support layer for the friend (his explicit request)
+- **Hebrew guide, DOCX:** install, daily use, and a table of fault → cause → what to do. It covers these known faults:
+  - phone offline for about 14+ days, so the device is unlinked;
+  - the device is logged out, or a block warning appears;
+  - the Codex login expired, or the weekly limit was reached;
+  - Windows Update restarted the PC without auto-login;
+  - no internet;
+  - the antivirus quarantined the exe;
+  - an update failed.
+- **Alerts:** every fault the app detects sends a message to his own chat, with one concrete step to fix it.
+- **ChatGPT as first-line support:** "copy fault report" copies the status, the last log lines and the guide's fault table. He pastes it into ChatGPT, which walks him through the fix.
+- **Escalation to Shahar:** Windows Quick Assist (built in, free) for remote help.
+
+## Risks, stated once
+- **Block risk:** both numbers are main numbers. Read-only use and no read receipts keep the risk low; nothing removes it.
+- **Privacy:** parents' messages go to OpenAI through the friend's ChatGPT account. He should turn off "Improve the model for everyone".
+  - The local file is not encrypted. Protect it with a Windows password, plus BitLocker where available, and the 30-day retention.
+- **Unverified:** whether whatsmeow works without CGO (modernc SQLite). Fallback: CGO builds in CI. The friend gets one exe either way.
+- **Unverified:** how Codex behaves on Windows after a token refresh (`auth.json` rotates). This is tested in stage 3.
+
+## Stages
+0. **Spike, one session**
+   - New folder `D:\Work\wa-digest\`, a separate git repo plus the private GitHub repo. The main work repo stays local.
+   - Link Shahar's phone and store text messages.
+   - **Check:** the phone keeps its notifications, a test contact sees no blue ticks, sending to self works (note whether a notification appears), how much history comes, and Hebrew.
+1. **Core**
+   - Storage, scheduler, summarizer with the `claude -p` adapter, sending to self, MCP.
+   - Runs on Shahar's PC for one week. **Shahar is the pilot user.**
+2. **Packaging**
+   - Settings page, installer, auto-start, auto-update, CI releases, the Codex adapter.
+   - A clean install on a second Windows account or a VM.
+3. **Friend install**
+   - Together with Shahar (in person or by Quick Assist): his Codex login, his first test summary, and the Hebrew DOCX guide.
+   - Two weeks of watching: Shahar gets a copy of the friend's fault alerts only, never his content.
+4. **Hardening**
+   - Every fault seen becomes a self-alert, a line in the guide, and a test.
+
+## Verification
+- **Unit tests:** slot window maths (08:00 = since 20:00 the day before; catch-up runs once), the no-other-send check, and filtering by the chat selection.
+- **Live checks:**
+  - a message sent from a second phone appears in the db within seconds;
+  - a test contact sees no blue ticks;
+  - the 10:00 slot is skipped when nothing is new;
+  - the fallback message arrives when the AI command is broken on purpose;
+  - after unlinking the device on the phone, the alert and the QR code show again;
+  - after an auto-update to a dummy release, the old file is restored on purpose.
+- **Claude:** `claude mcp list` shows wa-digest, and "what was said in group X today" returns the right messages.
+- **Before the friend's install:** a read-only review agent checks the build against these criteria (CLAUDE.md, promoted 3.12.26).
+
+## After approval
+- Copy this plan to `D:\Work\wa-digest\PLAN.md` (rule from 14.10.26) and delete the draft.
+- Propose Monday board items: stage 0 spike, the private GitHub repo, the friend's install session.
+
+## Sources
+- whatsmeow ban issue / Idle-Sync risk notes: https://github.com/Idle-Sync/whatsapp-connect-mcp
+- MCP comparison (vendor-biased): https://www.getautomata.app/blog/best-whatsapp-mcp-servers , https://blueticks.co/blog/best-whatsapp-mcp-servers
+- Codex auth/CI: https://developers.openai.com/codex/auth/ci-cd-auth ; usage limits: https://developers.openai.com/codex/pricing
+- whatsmeow + modernc: https://www.github.com/tulir/whatsmeow/discussions/551
