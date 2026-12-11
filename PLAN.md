@@ -142,6 +142,26 @@ Research is dated 11.12.26 (sources at the end).
      - **Review (read-only agent, 11.12.26):** fixed: the update check could run nightly (state saved from a stale copy, now saved field by field under a lock); two AI runs shared one answer file; message text could reach the fault report; the report crashed on an empty AI command; a `-rc` tag blocked later updates; the browser opened before the app listened; guide wording. Accepted: the send-path test checks named functions only; a repair with an older exe downgrades until the next weekly update.
      - **Blue ticks: passed (11.12.26, Shahar's phone).** Shahar turned read receipts on for a minute, and a friend sent him a message while the tool was connected. The friend saw grey ticks, not blue.
      - **Not done:** the clean install on a second Windows account (Windows Sandbox is not on this PC).
+     - **Security check (ethical-hacker review, 11.12.26):**
+       - **Passed:**
+         - The settings page answers 403 with no token, a wrong token or a forged Host header.
+         - It cannot be reached from the LAN.
+         - The git history holds no secrets.
+       - **Fixed in v0.2.2:**
+         - Links are stripped from the AI's summary (`stripLinks`), so a group member can't plant a phishing link in the self-chat.
+         - Chat and sender names are flattened to one line (`oneName`).
+         - The MCP `list_chats` is marked untrusted, and `limit` is capped at 1000.
+         - Go 1.27.5 and x/net 0.64.0 close 6 stdlib flaws; govulncheck is now clean.
+         - `actions/checkout` is pinned to a commit.
+       - **GitHub:** Immutable releases, Dependabot alerts and private vulnerability reporting are on. A ruleset protects `v*` tags, and only an admin can create them.
+       - **Claude side:** a user-scope hook `~/.claude/hooks/wa-digest-taint-guard.sh` makes every outward tool ask, once a session has read wa-digest.
+       - **Open:**
+         - Codex web search is on by default ("cached"); not turned off, by Shahar's choice.
+         - Disk encryption shows as active; which drives it covers is unconfirmed.
+       - **Accepted:**
+         - The token is in the log, the shortcut and the browser history.
+         - Port squatting by malware already on the PC.
+         - The exe is unsigned.
 3. **Friend install**
    - Together with Shahar (in person or by Quick Assist): his Codex login, his first test summary, and the Hebrew DOCX guide.
    - Two weeks of watching. **Changed 11.12.26 (Shahar):** no separate alert-copy channel. The friend sends the settings page's "fault report" text when something breaks, and Shahar helps over Quick Assist.

@@ -120,11 +120,23 @@ func argNum(a map[string]any, k string, def float64) float64 {
 	return def
 }
 
+// maxResults caps read_chat / search, so one call cannot pull the whole history
+// into the AI's context.
+const maxResults = 1000
+
+func argLimit(a map[string]any, def float64) int {
+	n := int(argNum(a, "limit", def))
+	if n > maxResults {
+		n = maxResults
+	}
+	return n
+}
+
 func callTool(ms *msgStore, cfg Config, name string, a map[string]any) (string, error) {
 	loc := cfg.loc()
 	now := time.Now()
 	fmtMsg := func(m storedMsg, withChat bool) string {
-		who := m.SenderName
+		who := oneName(m.SenderName)
 		if m.FromMe {
 			who = "me"
 		} else if who == "" {
@@ -132,7 +144,7 @@ func callTool(ms *msgStore, cfg Config, name string, a map[string]any) (string, 
 		}
 		s := fmt.Sprintf("[%s] %s: %s", m.TS.In(loc).Format("2006-01-02 15:04"), who, oneLine(m.Text, 4000))
 		if withChat {
-			s = fmt.Sprintf("{%s} ", m.ChatName) + s
+			s = fmt.Sprintf("{%s} ", oneName(m.ChatName)) + s
 		}
 		if m.Quoted != "" {
 			s += "  (reply to: " + oneLine(m.Quoted, 200) + ")"
@@ -165,6 +177,7 @@ func callTool(ms *msgStore, cfg Config, name string, a map[string]any) (string, 
 			g.n++
 		}
 		var b strings.Builder
+		b.WriteString(untrustedNote) // chat names are written by other people too
 		fmt.Fprintf(&b, "%d chats active in the last %.0f hours:\n", len(order), h)
 		for i := len(order) - 1; i >= 0; i-- {
 			g := m[order[i]]
@@ -172,7 +185,7 @@ func callTool(ms *msgStore, cfg Config, name string, a map[string]any) (string, 
 			if g.group {
 				kind = "group"
 			}
-			fmt.Fprintf(&b, "- %s (%s) — %d msgs, last %s — jid %s\n", g.name, kind, g.n, g.last.In(loc).Format("01-02 15:04"), order[i])
+			fmt.Fprintf(&b, "- %s (%s) — %d msgs, last %s — jid %s\n", oneName(g.name), kind, g.n, g.last.In(loc).Format("01-02 15:04"), order[i])
 		}
 		return b.String(), nil
 	case "read_chat":
@@ -181,7 +194,7 @@ func callTool(ms *msgStore, cfg Config, name string, a map[string]any) (string, 
 			return "", fmt.Errorf("chat is required")
 		}
 		h := argNum(a, "hours", 24)
-		limit := int(argNum(a, "limit", 300))
+		limit := argLimit(a, 300)
 		msgs, err := ms.between(cfg, now.Add(-time.Duration(h*float64(time.Hour))), now.Add(time.Minute))
 		if err != nil {
 			return "", err
@@ -213,7 +226,7 @@ func callTool(ms *msgStore, cfg Config, name string, a map[string]any) (string, 
 			return "", fmt.Errorf("query is required")
 		}
 		days := argNum(a, "days", 30)
-		limit := int(argNum(a, "limit", 100))
+		limit := argLimit(a, 100)
 		msgs, err := ms.between(cfg, now.Add(-time.Duration(days*24*float64(time.Hour))), now.Add(time.Minute))
 		if err != nil {
 			return "", err
