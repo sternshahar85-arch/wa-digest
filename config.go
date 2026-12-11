@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata" // Windows has no IANA tz database
 )
@@ -19,6 +20,48 @@ type Config struct {
 	Timezone       string   `json:"timezone"`
 	Slots          []int    `json:"slots"` // hours; first = morning opener, last = daily summary
 	MaxPromptChars int      `json:"max_prompt_chars"`
+	// Set from the settings page. Until SelectionDone, everything is stored so the
+	// first choice can be made with history; after it, unchosen groups are not kept.
+	SelectionDone  bool     `json:"selection_done"`
+	SelectedGroups []string `json:"selected_groups"` // group JIDs
+	IncludePrivate bool     `json:"include_private"`
+	FullHistory    bool     `json:"full_history"` // ask the phone for full history when linking
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------- live config shared by the running program ----------
+
+var (
+	cfgMu  sync.RWMutex
+	cfgCur Config
+)
+
+func currentConfig() Config {
+	cfgMu.RLock()
+	defer cfgMu.RUnlock()
+	return cfgCur
+}
+
+func setConfig(c Config) error {
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(configPath(), b, 0o600); err != nil {
+		return err
+	}
+	cfgMu.Lock()
+	cfgCur = c
+	cfgMu.Unlock()
+	return nil
 }
 
 var (
@@ -38,6 +81,8 @@ func defaultConfig() Config {
 		Timezone:       "Asia/Jerusalem",
 		Slots:          []int{8, 10, 12, 14, 16, 18, 20},
 		MaxPromptChars: 150000,
+		IncludePrivate: true,
+		FullHistory:    true,
 	}
 }
 
@@ -84,6 +129,16 @@ func (c Config) allowed(chatJID, chatName string) bool {
 	}
 	if match(c.ExcludeChats) {
 		return false
+	}
+	// Setup choice (settings page): which groups are read, and whether private chats are.
+	if c.SelectionDone {
+		if strings.HasSuffix(chatJID, "@g.us") {
+			if !contains(c.SelectedGroups, chatJID) {
+				return false
+			}
+		} else if !c.IncludePrivate {
+			return false
+		}
 	}
 	if len(c.IncludeChats) == 0 {
 		return true

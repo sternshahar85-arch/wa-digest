@@ -100,6 +100,49 @@ func (s *msgStore) lidChats() ([]string, error) {
 	return out, nil
 }
 
+// groupActivity: message count and last time per group JID (for the settings page).
+func (s *msgStore) groupActivity() (map[string][2]int64, error) {
+	rows, err := s.db.Query(`SELECT chat_jid, COUNT(*), MAX(ts) FROM messages WHERE chat_jid LIKE '%@g.us' GROUP BY chat_jid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][2]int64{}
+	for rows.Next() {
+		var j string
+		var n, ts int64
+		_ = rows.Scan(&j, &n, &ts)
+		out[j] = [2]int64{n, ts}
+	}
+	return out, nil
+}
+
+// dropUnselected deletes stored messages the current selection no longer reads.
+func (s *msgStore) dropUnselected(cfg Config) (int64, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT chat_jid, COALESCE(chat_name,'') FROM messages`)
+	if err != nil {
+		return 0, err
+	}
+	var drop []string
+	for rows.Next() {
+		var j, n string
+		_ = rows.Scan(&j, &n)
+		if !cfg.allowed(j, n) {
+			drop = append(drop, j)
+		}
+	}
+	rows.Close()
+	var total int64
+	for _, j := range drop {
+		res, err := s.db.Exec(`DELETE FROM messages WHERE chat_jid = ?`, j)
+		if err == nil {
+			n, _ := res.RowsAffected()
+			total += n
+		}
+	}
+	return total, nil
+}
+
 func (s *msgStore) prune(days int) (int64, error) {
 	if days <= 0 {
 		return 0, nil

@@ -245,11 +245,20 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("config.json: %w", err)
 	}
+	if err := setConfig(cfg); err != nil { // also writes any new default fields
+		return err
+	}
 	ctx := context.Background()
 	wlog := waLog.Stdout("wa", "ERROR", false)
 
 	store.SetOSInfo("Windows", [3]uint32{10, 0, 0})
 	store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_DESKTOP.Enum()
+	if cfg.FullHistory { // only takes effect when linking
+		store.DeviceProps.RequireFullSync = proto.Bool(true)
+		store.DeviceProps.HistorySyncConfig.FullSyncDaysLimit = proto.Uint32(3650)
+		store.DeviceProps.HistorySyncConfig.FullSyncSizeMbLimit = proto.Uint32(102400)
+	}
+	keep := func(m storedMsg) bool { return currentConfig().allowed(m.Chat, m.ChatName) }
 
 	container, err := sqlstore.New(ctx, "sqlite3", dsn("session.db"), wlog)
 	if err != nil {
@@ -271,7 +280,7 @@ func run() error {
 	cli.AddEventHandler(func(evt any) {
 		switch v := evt.(type) {
 		case *events.Message:
-			if m, ok := nm.toStored(ctx, v, "", "live"); ok {
+			if m, ok := nm.toStored(ctx, v, "", "live"); ok && keep(m) {
 				if err := ms.save(m); err != nil {
 					logf("save error: %v", err)
 				}
@@ -288,7 +297,7 @@ func run() error {
 					if err != nil {
 						continue
 					}
-					if m, ok := nm.toStored(ctx, evt, conv.GetName(), "history"); ok && ms.save(m) == nil {
+					if m, ok := nm.toStored(ctx, evt, conv.GetName(), "history"); ok && keep(m) && ms.save(m) == nil {
 						nHist++
 					}
 				}
@@ -327,9 +336,10 @@ func run() error {
 		return err
 	}
 
-	go scheduler(ctx, cfg, ms, cli)
-	go maintenance(ctx, cfg, ms, nm)
-	go testTrigger(ctx, cfg, ms, cli)
+	startUI(ctx, ln, cli, ms)
+	go scheduler(ctx, ms, cli)
+	go maintenance(ctx, ms, nm)
+	go testTrigger(ctx, ms, cli)
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
@@ -352,17 +362,18 @@ func sendToSelf(ctx context.Context, cli *whatsmeow.Client, text string) error {
 
 // ---------- scheduling ----------
 
-func scheduler(ctx context.Context, cfg Config, ms *msgStore, cli *whatsmeow.Client) {
-	loc := cfg.loc()
+func scheduler(ctx context.Context, ms *msgStore, cli *whatsmeow.Client) {
+	cfg := currentConfig()
 	st := loadState()
 	if st.LastSlot.IsZero() {
 		// first start: no instant summary; begin with the next slot
-		st.LastSlot = latestSlot(time.Now(), cfg.Slots, loc).At
+		st.LastSlot = latestSlot(time.Now(), cfg.Slots, cfg.loc()).At
 		saveState(st)
 		logf("scheduler: first start, next summary at the next slot")
 	}
 	for {
-		s := latestSlot(time.Now(), cfg.Slots, loc)
+		cfg = currentConfig()
+		s := latestSlot(time.Now(), cfg.Slots, cfg.loc())
 		if s.At.After(st.LastSlot) && cli.IsConnected() {
 			// give live messages a minute to settle after reconnect / at the slot time
 			time.Sleep(30 * time.Second)
@@ -408,8 +419,9 @@ func summarizeAndSend(ctx context.Context, cfg Config, ms *msgStore, cli *whatsm
 	return result
 }
 
-func maintenance(ctx context.Context, cfg Config, ms *msgStore, nm *namer) {
+func maintenance(ctx context.Context, ms *msgStore, nm *namer) {
 	for {
+		cfg := currentConfig()
 		if n, err := ms.prune(cfg.RetentionDays); err == nil && n > 0 {
 			logf("retention: deleted %d messages older than %d days", n, cfg.RetentionDays)
 		}
@@ -419,7 +431,7 @@ func maintenance(ctx context.Context, cfg Config, ms *msgStore, nm *namer) {
 }
 
 // testTrigger: data/trigger-summary.txt containing a number of hours → test summary now.
-func testTrigger(ctx context.Context, cfg Config, ms *msgStore, cli *whatsmeow.Client) {
+func testTrigger(ctx context.Context, ms *msgStore, cli *whatsmeow.Client) {
 	p := filepath.Join(dataDir, "trigger-summary.txt")
 	for range time.Tick(3 * time.Second) {
 		b, err := os.ReadFile(p)
@@ -433,7 +445,7 @@ func testTrigger(ctx context.Context, cfg Config, ms *msgStore, cli *whatsmeow.C
 		}
 		now := time.Now()
 		logf("test summary requested: last %.1f hours", h)
-		summarizeAndSend(ctx, cfg, ms, cli, kindInterim, now.Add(-time.Duration(h*float64(time.Hour))), now)
+		summarizeAndSend(ctx, currentConfig(), ms, cli, kindInterim, now.Add(-time.Duration(h*float64(time.Hour))), now)
 	}
 }
 

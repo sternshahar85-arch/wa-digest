@@ -85,6 +85,16 @@ func TestChatFilter(t *testing.T) {
 	if c.allowed("1@g.us", "צוות מורים ז'2") {
 		t.Error("exclude beats include")
 	}
+	// setup selection: only chosen groups; private chats by toggle
+	s := defaultConfig()
+	s.SelectionDone, s.SelectedGroups, s.IncludePrivate = true, []string{"1@g.us"}, false
+	if !s.allowed("1@g.us", "") || s.allowed("2@g.us", "") || s.allowed("9725@s.whatsapp.net", "הורה") {
+		t.Error("selection filter")
+	}
+	s.IncludePrivate = true
+	if !s.allowed("9725@s.whatsapp.net", "הורה") {
+		t.Error("private toggle")
+	}
 }
 
 // TestOnlyOneSendPath: the program may call SendMessage exactly once, inside
