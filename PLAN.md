@@ -140,7 +140,8 @@ Research is dated 11.12.26 (sources at the end).
      - **CI:** `.github/workflows/release.yml` builds on a `v*` tag (Linux runner, `GOOS=windows`, CGO-free) and publishes the exe + `SHA256SUMS.txt`. Dependabot weekly for Go modules.
      - **Guide:** `docs/guide-he.md` → `docs/מדריך - סיכום ווטסאפ.docx`. The fault table is also in the fault report (`status.go`).
      - **Review (read-only agent, 11.12.26):** fixed: the update check could run nightly (state saved from a stale copy, now saved field by field under a lock); two AI runs shared one answer file; message text could reach the fault report; the report crashed on an empty AI command; a `-rc` tag blocked later updates; the browser opened before the app listened; guide wording. Accepted: the send-path test checks named functions only; a repair with an older exe downgrades until the next weekly update.
-     - **Not done:** the clean install on a second Windows account (Windows Sandbox is not on this PC); the blue-tick check (at the friend's install).
+     - **Blue ticks: passed (11.12.26, Shahar's phone).** Shahar turned read receipts on for a minute, and a friend sent him a message while the tool was connected. The friend saw grey ticks, not blue.
+     - **Not done:** the clean install on a second Windows account (Windows Sandbox is not on this PC).
 3. **Friend install**
    - Together with Shahar (in person or by Quick Assist): his Codex login, his first test summary, and the Hebrew DOCX guide.
    - Two weeks of watching. **Changed 11.12.26 (Shahar):** no separate alert-copy channel. The friend sends the settings page's "fault report" text when something breaks, and Shahar helps over Quick Assist.
