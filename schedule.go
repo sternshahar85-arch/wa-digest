@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -84,12 +85,32 @@ func windowStart(s slot, hours []int, lastEnd time.Time) time.Time {
 	return lastEnd
 }
 
+// nextSlot returns the first slot strictly after now.
+func nextSlot(now time.Time, hours []int, loc *time.Location) time.Time {
+	h := append([]int(nil), hours...)
+	sort.Ints(h)
+	now = now.In(loc)
+	for day := 0; day < 2; day++ {
+		d := now.AddDate(0, 0, day)
+		for _, hr := range h {
+			t := time.Date(d.Year(), d.Month(), d.Day(), hr, 0, 0, 0, loc)
+			if t.After(now) {
+				return t
+			}
+		}
+	}
+	return time.Time{}
+}
+
 // ---------- persisted state ----------
 
 type schedState struct {
 	LastSlot   time.Time `json:"last_slot"`
 	LastSentAt time.Time `json:"last_sent_at"`
 	LastResult string    `json:"last_result"`
+	// auto-update
+	LastUpdateCheck  time.Time `json:"last_update_check"`
+	LastUpdateResult string    `json:"last_update_result"`
 }
 
 func statePath() string { return filepath.Join(dataDir, "state.json") }
@@ -101,6 +122,18 @@ func loadState() schedState {
 		_ = json.Unmarshal(b, &s)
 	}
 	return s
+}
+
+var stateMu sync.Mutex
+
+// updateState loads the latest state, applies f and saves it, under a lock,
+// so the scheduler and the updater never overwrite each other's fields.
+func updateState(f func(s *schedState)) {
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	s := loadState()
+	f(&s)
+	saveState(s)
 }
 
 func saveState(s schedState) {

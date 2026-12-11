@@ -1,0 +1,29 @@
+# Builds wa-digest.exe for Windows and publishes a GitHub release when a tag
+# like v0.2.0 is pushed. The app's auto-update installs only files whose
+# SHA-256 matches SHA256SUMS.txt from the same release.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: auto   # downloads the exact Go version in go.mod (checksum-verified)
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: go test ./...
+      - name: Build
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          mkdir dist
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VER}" -o dist/wa-digest.exe .
+          cd dist && sha256sum wa-digest.exe > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/wa-digest.exe dist/SHA256SUMS.txt --title "$GITHUB_REF_NAME" --notes "Automatic build of $GITHUB_REF_NAME"

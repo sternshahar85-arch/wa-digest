@@ -9,6 +9,8 @@
 //	wa-digest stats               what is stored
 //	wa-digest preview [hours]     print a summary of the last N hours (default 2) without sending
 //	wa-digest mcp                 read-only MCP server for Claude (stdio)
+//	wa-digest install             copy to %LOCALAPPDATA%\wa-digest, autostart task, desktop shortcut
+//	wa-digest version             print the version
 //
 // While "run" is active: writing a number of hours into data/trigger-summary.txt
 // sends a test summary of that many hours to your own chat.
@@ -42,8 +44,10 @@ import (
 	"modernc.org/sqlite"
 )
 
+// version is set by the release build (-ldflags "-X main.version=1.2.3").
+var version = "0.2.0-dev"
+
 const (
-	version  = "0.1.0"
 	dataDir  = "data"
 	lockAddr = "127.0.0.1:47811" // single-instance lock (later also the settings page)
 )
@@ -65,8 +69,15 @@ func logf(format string, a ...any) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("usage: wa-digest run | stats | preview [hours] | mcp")
-		os.Exit(2)
+		// double-click: install, or repair an existing install
+		err := install()
+		if err != nil {
+			fmt.Println("\nההתקנה נכשלה:", err)
+			fmt.Println("צלם את המסך הזה ושלח לשחר.")
+		}
+		fmt.Println("\nלחץ Enter לסגירת החלון.")
+		_, _ = fmt.Scanln()
+		return
 	}
 	// always work next to the exe, so shortcuts / Task Scheduler / Claude find data/
 	if exe, err := os.Executable(); err == nil {
@@ -83,6 +94,10 @@ func main() {
 		err = preview()
 	case "mcp":
 		err = runMCP()
+	case "version":
+		fmt.Println(version)
+	case "install":
+		err = install()
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -124,16 +139,17 @@ func textOf(m *waE2E.Message) (string, string) {
 // ---------- names and LID → phone-number merge ----------
 
 type namer struct {
-	cli    *whatsmeow.Client
 	mu     sync.Mutex
 	groups map[types.JID]string
 }
+
+func (n *namer) c() *whatsmeow.Client { return app.client() }
 
 // canonical maps a hidden-user (LID) JID to the phone-number JID when known,
 // so one person never shows up as two chats.
 func (n *namer) canonical(ctx context.Context, j types.JID) types.JID {
 	if j.Server == types.HiddenUserServer {
-		if pn, err := n.cli.Store.LIDs.GetPNForLID(ctx, j); err == nil && !pn.IsEmpty() {
+		if pn, err := n.c().Store.LIDs.GetPNForLID(ctx, j); err == nil && !pn.IsEmpty() {
 			return pn.ToNonAD()
 		}
 	}
@@ -141,7 +157,7 @@ func (n *namer) canonical(ctx context.Context, j types.JID) types.JID {
 }
 
 func (n *namer) contactName(ctx context.Context, j types.JID) string {
-	if c, err := n.cli.Store.Contacts.GetContact(ctx, j); err == nil && c.Found {
+	if c, err := n.c().Store.Contacts.GetContact(ctx, j); err == nil && c.Found {
 		for _, s := range []string{c.FullName, c.FirstName, c.PushName, c.BusinessName} {
 			if s != "" {
 				return s
@@ -159,7 +175,7 @@ func (n *namer) chatName(ctx context.Context, chat types.JID, pushName string) s
 		if ok {
 			return name
 		}
-		if gi, err := n.cli.GetGroupInfo(ctx, chat); err == nil {
+		if gi, err := n.c().GetGroupInfo(ctx, chat); err == nil {
 			n.mu.Lock()
 			n.groups[chat] = gi.Name
 			n.mu.Unlock()
@@ -228,6 +244,8 @@ func mergeLIDChats(ctx context.Context, ms *msgStore, nm *namer) {
 
 // ---------- run ----------
 
+var errRelink = fmt.Errorf("relink requested")
+
 func run() error {
 	ln, err := net.Listen("tcp", lockAddr)
 	if err != nil {
@@ -240,6 +258,7 @@ func run() error {
 		logOut = io.MultiWriter(os.Stdout, lf)
 		defer lf.Close()
 	}
+	logf("wa-digest %s starting", version)
 
 	cfg, err := loadConfig()
 	if err != nil {
@@ -258,25 +277,58 @@ func run() error {
 		store.DeviceProps.HistorySyncConfig.FullSyncDaysLimit = proto.Uint32(3650)
 		store.DeviceProps.HistorySyncConfig.FullSyncSizeMbLimit = proto.Uint32(102400)
 	}
-	keep := func(m storedMsg) bool { return currentConfig().allowed(m.Chat, m.ChatName) }
 
 	container, err := sqlstore.New(ctx, "sqlite3", dsn("session.db"), wlog)
 	if err != nil {
 		return fmt.Errorf("session store: %w", err)
 	}
-	device, err := container.GetFirstDevice(ctx)
-	if err != nil {
-		return err
-	}
 	ms, err := openMsgStore(false)
 	if err != nil {
 		return fmt.Errorf("message store: %w", err)
 	}
+	nm := &namer{groups: map[types.JID]string{}}
 
+	startUI(ctx, ln, ms)
+	go scheduler(ctx, ms)
+	go maintenance(ctx, ms, nm)
+	go testTrigger(ctx, ms)
+	go membersTrigger(ctx, nm)
+	go updater(ctx)
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sig
+		logf("stopping")
+		if c := app.client(); c != nil {
+			c.Disconnect()
+		}
+		os.Exit(0)
+	}()
+
+	for {
+		err := session(ctx, container, ms, nm, wlog)
+		if err != errRelink {
+			return err
+		}
+		logf("the phone removed this device — waiting for a new QR scan")
+		time.Sleep(3 * time.Second)
+	}
+}
+
+// session links (if needed) and stays connected until the phone removes the device.
+func session(ctx context.Context, container *sqlstore.Container, ms *msgStore, nm *namer, wlog waLog.Logger) error {
+	device, err := container.GetFirstDevice(ctx)
+	if err != nil {
+		return err
+	}
 	cli := whatsmeow.NewClient(device, wlog)
-	nm := &namer{cli: cli, groups: map[types.JID]string{}}
+	app.set(func(a *appState) { a.cli = cli })
+	keep := func(m storedMsg) bool { return currentConfig().allowed(m.Chat, m.ChatName) }
+	relink := make(chan struct{})
+	var relinkOnce sync.Once
 
-	var nLive, nHist int
+	var nHist int
 	cli.AddEventHandler(func(evt any) {
 		switch v := evt.(type) {
 		case *events.Message:
@@ -284,8 +336,9 @@ func run() error {
 				if err := ms.save(m); err != nil {
 					logf("save error: %v", err)
 				}
-				nLive++
 			}
+		case *events.UndecryptableMessage:
+			app.set(func(a *appState) { a.undecryptable++ })
 		case *events.HistorySync:
 			for _, conv := range v.Data.GetConversations() {
 				chat, err := types.ParseJID(conv.GetID())
@@ -309,6 +362,8 @@ func run() error {
 			go mergeLIDChats(ctx, ms, nm)
 		case *events.LoggedOut:
 			logf("LOGGED OUT by the phone (reason %v) — link again", v.Reason)
+			app.set(func(a *appState) { a.loggedOut = true })
+			relinkOnce.Do(func() { close(relink) })
 		case *events.Disconnected:
 			logf("disconnected — reconnecting automatically")
 		}
@@ -325,10 +380,12 @@ func run() error {
 			for item := range qrChan {
 				switch item.Event {
 				case "code":
+					app.set(func(a *appState) { a.qr = item.Code })
 					_ = qrcode.WriteFile(item.Code, qrcode.Medium, 512, qrPath)
 					logf("QR ready (refreshes every ~20s): %s", qrPath)
 				case "success":
 					_ = os.Remove(qrPath)
+					app.set(func(a *appState) { a.qr, a.loggedOut = "", false })
 					logf("LINKED successfully")
 					linked = true
 				default:
@@ -344,24 +401,15 @@ func run() error {
 		return err
 	}
 
-	startUI(ctx, ln, cli, ms)
-	go scheduler(ctx, ms, cli)
-	go maintenance(ctx, ms, nm)
-	go testTrigger(ctx, ms, cli)
-	go membersTrigger(ctx, cli, nm)
-
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	<-sig
-	logf("stopping (live messages this run: %d)", nLive)
+	<-relink
 	cli.Disconnect()
-	return nil
+	return errRelink
 }
 
 // sendToSelf is the ONLY send path in this program. The target is always the
 // owner's own number; there is no parameter for a recipient.
 func sendToSelf(ctx context.Context, cli *whatsmeow.Client, text string) error {
-	if cli.Store.ID == nil {
+	if cli == nil || cli.Store.ID == nil {
 		return fmt.Errorf("not linked")
 	}
 	self := cli.Store.ID.ToNonAD()
@@ -371,32 +419,30 @@ func sendToSelf(ctx context.Context, cli *whatsmeow.Client, text string) error {
 
 // ---------- scheduling ----------
 
-func scheduler(ctx context.Context, ms *msgStore, cli *whatsmeow.Client) {
+func scheduler(ctx context.Context, ms *msgStore) {
 	cfg := currentConfig()
-	st := loadState()
-	if st.LastSlot.IsZero() {
+	if loadState().LastSlot.IsZero() {
 		// first start: no instant summary; begin with the next slot
-		st.LastSlot = latestSlot(time.Now(), cfg.Slots, cfg.loc()).At
-		saveState(st)
+		updateState(func(st *schedState) { st.LastSlot = latestSlot(time.Now(), cfg.Slots, cfg.loc()).At })
 		logf("scheduler: first start, next summary at the next slot")
 	}
 	for {
 		cfg = currentConfig()
+		st := loadState()
 		s := latestSlot(time.Now(), cfg.Slots, cfg.loc())
-		if s.At.After(st.LastSlot) && cli.IsConnected() {
+		if s.At.After(st.LastSlot) && app.connected() {
 			// give live messages a minute to settle after reconnect / at the slot time
 			time.Sleep(30 * time.Second)
 			from := windowStart(s, cfg.Slots, st.LastSlot)
-			res := summarizeAndSend(ctx, cfg, ms, cli, s.Kind, from, s.At)
-			st.LastSlot, st.LastSentAt, st.LastResult = s.At, time.Now(), res
-			saveState(st)
+			res := summarizeAndSend(ctx, cfg, ms, s.Kind, from, s.At)
+			updateState(func(st *schedState) { st.LastSlot, st.LastSentAt, st.LastResult = s.At, time.Now(), res })
 		}
 		time.Sleep(30 * time.Second)
 	}
 }
 
 // summarizeAndSend returns a short result string for state/logs.
-func summarizeAndSend(ctx context.Context, cfg Config, ms *msgStore, cli *whatsmeow.Client, kind slotKind, from, to time.Time) string {
+func summarizeAndSend(ctx context.Context, cfg Config, ms *msgStore, kind slotKind, from, to time.Time) string {
 	loc := cfg.loc()
 	msgs, err := ms.between(cfg, from, to)
 	if err != nil {
@@ -420,7 +466,7 @@ func summarizeAndSend(ctx context.Context, cfg Config, ms *msgStore, cli *whatsm
 	} else {
 		text = header + "\n\n" + summary
 	}
-	if err := sendToSelf(ctx, cli, text); err != nil {
+	if err := sendToSelf(ctx, app.client(), text); err != nil {
 		logf("summary: send failed: %v", err)
 		return "send failed"
 	}
@@ -440,7 +486,7 @@ func maintenance(ctx context.Context, ms *msgStore, nm *namer) {
 }
 
 // testTrigger: data/trigger-summary.txt containing a number of hours → test summary now.
-func testTrigger(ctx context.Context, ms *msgStore, cli *whatsmeow.Client) {
+func testTrigger(ctx context.Context, ms *msgStore) {
 	p := filepath.Join(dataDir, "trigger-summary.txt")
 	for range time.Tick(3 * time.Second) {
 		b, err := os.ReadFile(p)
@@ -454,7 +500,7 @@ func testTrigger(ctx context.Context, ms *msgStore, cli *whatsmeow.Client) {
 		}
 		now := time.Now()
 		logf("test summary requested: last %.1f hours", h)
-		summarizeAndSend(ctx, currentConfig(), ms, cli, kindInterim, now.Add(-time.Duration(h*float64(time.Hour))), now)
+		summarizeAndSend(ctx, currentConfig(), ms, kindInterim, now.Add(-time.Duration(h*float64(time.Hour))), now)
 	}
 }
 

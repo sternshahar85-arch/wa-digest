@@ -10,3 +10,4 @@ config.local.*
 # build output
 *.exe
 dist/
+ai-run/

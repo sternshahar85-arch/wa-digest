@@ -26,6 +26,7 @@ type Config struct {
 	SelectedGroups []string `json:"selected_groups"` // group JIDs
 	IncludePrivate bool     `json:"include_private"`
 	FullHistory    bool     `json:"full_history"` // ask the phone for full history when linking
+	AutoUpdate     bool     `json:"auto_update"`  // weekly check for a new release on GitHub
 }
 
 func contains(list []string, s string) bool {
@@ -67,8 +68,9 @@ func setConfig(c Config) error {
 var (
 	// Shahar's machine: Claude Code, no tools, no MCP, no session saved.
 	claudeCommand = []string{"claude", "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--setting-sources", "project"}
-	// Friend's machine: Codex signed in with ChatGPT, read-only sandbox, prompt from stdin.
-	codexCommand = []string{"codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "-"}
+	// Friend's machine: Codex signed in with ChatGPT, read-only sandbox, no saved
+	// session, prompt from stdin; {OUT} = file that receives only the final answer.
+	codexCommand = []string{"codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never", "-o", "{OUT}", "-"}
 )
 
 func defaultConfig() Config {
@@ -83,10 +85,16 @@ func defaultConfig() Config {
 		MaxPromptChars: 150000,
 		IncludePrivate: true,
 		FullHistory:    true,
+		AutoUpdate:     true,
 	}
 }
 
 func configPath() string { return filepath.Join(dataDir, "config.json") }
+
+// usesCodex: the AI command is the Codex CLI (friend's setup).
+func (c Config) usesCodex() bool {
+	return len(c.AICommand) > 0 && strings.HasPrefix(strings.ToLower(filepath.Base(c.AICommand[0])), "codex")
+}
 
 func loadConfig() (Config, error) {
 	c := defaultConfig()

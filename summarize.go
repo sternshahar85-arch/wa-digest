@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -89,29 +90,95 @@ func oneLine(s string, max int) string {
 	return s
 }
 
-// runAI pipes the prompt to the configured AI command and returns its stdout.
+// runAI pipes the prompt to the configured AI command and returns its answer:
+// stdout, or the file given as {OUT} in the command (Codex -o).
+// It runs in an empty folder, away from the messages and the WhatsApp session.
 func runAI(ctx context.Context, cfg Config, prompt string) (string, error) {
 	if len(cfg.AICommand) == 0 {
 		return "", errors.New("ai_command is empty in config.json")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, cfg.AICommand[0], cfg.AICommand[1:]...)
-	abs, _ := filepath.Abs(dataDir)
-	cmd.Dir = abs // no project settings, no repo files
+	// a fresh empty folder per run, outside the install folder (two runs never
+	// share an answer file). Codex's read-only sandbox can still read other
+	// files on the PC; this only keeps the data out of its working folder.
+	work, err := os.MkdirTemp("", "wa-digest-ai-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(work)
+	outFile := filepath.Join(work, "answer.txt")
+	args := make([]string, 0, len(cfg.AICommand))
+	useFile := false
+	for _, a := range cfg.AICommand[1:] {
+		if a == "{OUT}" {
+			a, useFile = outFile, true
+		}
+		args = append(args, a)
+	}
+	cmd := exec.CommandContext(ctx, aiExecutable(cfg.AICommand[0]), args...)
+	cmd.Dir = work // no project settings, no repo files, no data
 	cmd.Stdin = strings.NewReader(prompt)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	hideWindow(cmd)
-	err := cmd.Run()
+	err = cmd.Run()
 	res := strings.TrimSpace(out.String())
+	if useFile {
+		b, _ := os.ReadFile(outFile)
+		res = strings.TrimSpace(string(b))
+	}
 	if err != nil {
-		return "", fmt.Errorf("%v: %s", err, lastLines(errb.String()+"\n"+res, 3))
+		return "", fmt.Errorf("%v: %s", err, errorLines(errb.String()))
 	}
 	if res == "" {
-		return "", fmt.Errorf("empty answer: %s", lastLines(errb.String(), 3))
+		return "", fmt.Errorf("empty answer: %s", errorLines(errb.String()))
 	}
 	return res, nil
+}
+
+// aiExecutable finds the AI command even when PATH was changed after this
+// process started (the Codex installer adds its folder to the user PATH).
+func aiExecutable(name string) string {
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	if strings.EqualFold(name, "codex") {
+		dir := filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "OpenAI", "Codex", "bin")
+		for _, ext := range []string{".exe", ".cmd", ".bat"} {
+			if p := filepath.Join(dir, "codex"+ext); fileExists(p) {
+				return p
+			}
+		}
+	}
+	return name
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+// errorLines keeps only the AI tool's error lines (never its transcript, which
+// can echo message text), so logs and the fault report stay free of content.
+func errorLines(stderr string) string {
+	var keep []string
+	for _, l := range strings.Split(stderr, "\n") {
+		ll := strings.ToLower(l)
+		for _, k := range []string{"error", "not logged in", "login", "unauthorized", "limit", "quota", "429", "401", "timeout", "network"} {
+			if strings.Contains(ll, k) {
+				keep = append(keep, oneLine(strings.TrimSpace(l), 200))
+				break
+			}
+		}
+	}
+	if len(keep) > 2 {
+		keep = keep[len(keep)-2:]
+	}
+	if len(keep) == 0 {
+		return "(no error text)"
+	}
+	return strings.Join(keep, " | ")
 }
 
 func lastLines(s string, n int) string {
@@ -129,7 +196,7 @@ func fixStep(err error) string {
 	case strings.Contains(e, "executable file not found"), strings.Contains(e, "not recognized"):
 		return "תוכנת ה-AI לא נמצאה במחשב. פנה לשחר."
 	case strings.Contains(e, "login"), strings.Contains(e, "401"), strings.Contains(e, "unauthorized"), strings.Contains(e, "auth"), strings.Contains(e, "token"):
-		return "החיבור ל-AI פג. פתח את 'סיכום ווטסאפ' ולחץ 'התחברות מחדש ל-AI' (עד אז: פנה לשחר)."
+		return "החיבור ל-AI פג. פתח את 'סיכום ווטסאפ' ולחץ 'התחברות ל-AI (ChatGPT)' (עד אז: פנה לשחר)."
 	case strings.Contains(e, "limit"), strings.Contains(e, "quota"), strings.Contains(e, "429"):
 		return "נגמרה מכסת השימוש ב-AI לעכשיו. הסיכום הבא יחזור לבד כשהמכסה תתחדש."
 	case strings.Contains(e, "deadline"), strings.Contains(e, "timeout"), strings.Contains(e, "network"), strings.Contains(e, "dial"):

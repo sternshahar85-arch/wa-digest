@@ -17,7 +17,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
-func membersTrigger(ctx context.Context, cli *whatsmeow.Client, nm *namer) {
+func membersTrigger(ctx context.Context, nm *namer) {
 	p := filepath.Join(dataDir, "trigger-members.txt")
 	for range time.Tick(3 * time.Second) {
 		b, err := os.ReadFile(p)
@@ -29,7 +29,7 @@ func membersTrigger(ctx context.Context, cli *whatsmeow.Client, nm *namer) {
 		if q == "" {
 			continue
 		}
-		if err := exportMembers(ctx, cli, nm, q); err != nil {
+		if err := exportMembers(ctx, app.client(), nm, q); err != nil {
 			logf("members export %q: %v", q, err)
 		}
 	}
